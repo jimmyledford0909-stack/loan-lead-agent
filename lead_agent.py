@@ -57,7 +57,7 @@ def nvidia_extract(src):
     raw=r.json()["choices"][0]["message"]["content"].strip()
     try: return json.loads(raw)
     except json.JSONDecodeError:
-      m=re.search(r"\\{.*\\}",raw,re.S)
+      m=re.search(r"\{.*\}",raw,re.S)
       if not m: raise ValueError("NVIDIA response was not valid JSON")
       return json.loads(m.group(0))
 
