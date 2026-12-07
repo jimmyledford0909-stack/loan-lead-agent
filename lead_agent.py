@@ -33,6 +33,10 @@ def tavily(query):
     r.raise_for_status()
     return r.json().get("results",[])
 
+class NVIDIAEndpointUnavailable(RuntimeError):
+    """Raised when NVIDIA hosted inference is unavailable for this API key/account."""
+
+
 def nvidia_extract(src):
     if not NVIDIA_KEY: raise RuntimeError("Missing NVIDIA_API_KEY secret")
     task={"instruction":"Extract evidence for a business loan prospect. Return JSON only.",
@@ -53,6 +57,8 @@ def nvidia_extract(src):
       json={"model":MODEL,"temperature":0.1,"max_tokens":800,"messages":[
       {"role":"system","content":"Conservative evidence extractor. Return valid JSON only."},
       {"role":"user","content":json.dumps(task)}]},timeout=90)
+    if r.status_code == 410:
+      raise NVIDIAEndpointUnavailable("NVIDIA returned HTTP 410 Gone from the hosted inference endpoint. This commonly indicates that Public API Endpoints access is not provisioned for the NVIDIA Build account/key. Check NVIDIA Build account access or contact NVIDIA support; do not rotate keys blindly.")
     r.raise_for_status()
     raw=r.json()["choices"][0]["message"]["content"].strip()
     try: return json.loads(raw)
@@ -86,6 +92,7 @@ def main():
     Path("reports").mkdir(exist_ok=True)
     generated=datetime.now(timezone.utc).isoformat()
     seen=set(); leads=[]; errors=[]; queries=get_queries()
+    extraction_attempts=0; extraction_successes=0; nvidia_unavailable=False
     for qi,q in enumerate(queries,1):
       print("Searching group "+str(qi)+"/"+str(len(queries)))
       try: results=tavily(q)
@@ -96,7 +103,9 @@ def main():
         if not url or url in seen: continue
         seen.add(url)
         try:
-          x=nvidia_extract(src); category,score=classify(x,src)
+          extraction_attempts += 1
+          x=nvidia_extract(src); extraction_successes += 1
+          category,score=classify(x,src)
           if category=="DISQUALIFIED" or score<MIN_SCORE: continue
           leads.append({"business_name":x.get("business_name",""),"category":category,"score":score,
             "loan_amount":x.get("loan_amount",""),"loan_purpose":x.get("loan_purpose",""),
@@ -108,7 +117,14 @@ def main():
             "next_step":x.get("recommended_next_step","Review original source manually"),
             "status":"Needs human verification"})
           time.sleep(0.1)
-        except Exception as e: errors.append("Extraction error for "+url+": "+str(e))
+        except NVIDIAEndpointUnavailable as e:
+          errors.append("NVIDIA endpoint unavailable: "+str(e))
+          print("STOPPING: NVIDIA hosted inference is unavailable; not retrying every search result.")
+          nvidia_unavailable=True
+          break
+        except Exception as e:
+          errors.append("Extraction error for "+url+": "+str(e))
+      if nvidia_unavailable: break
     priority={"HOT":0,"WARM":1,"COLD/POTENTIAL":2}
     leads.sort(key=lambda x:(priority.get(x["category"],9),-x["score"]))
     stamp=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -118,6 +134,8 @@ def main():
       "source_title","source_url","published_date","discovered_at_utc","evidence_quote","evidence_summary","next_step","status"]
     with open("reports/leads-"+stamp+".csv","w",newline="",encoding="utf-8-sig") as f:
       w=csv.DictWriter(f,fieldnames=cols); w.writeheader(); w.writerows(leads)
-    print("Done: "+str(len(leads))+" qualified records; "+str(len(errors))+" errors. No prospects contacted.")
+    print("Run summary: "+str(len(leads))+" qualified records; "+str(extraction_successes)+"/"+str(extraction_attempts)+" extraction calls succeeded; "+str(len(errors))+" errors. No prospects contacted.")
+    if nvidia_unavailable or (extraction_attempts > 0 and extraction_successes == 0):
+      raise RuntimeError("Lead discovery did not complete: NVIDIA extraction was unavailable. Reports were saved for diagnosis; GitHub Actions will correctly mark this run as failed.")
 
 if __name__=="__main__": main()

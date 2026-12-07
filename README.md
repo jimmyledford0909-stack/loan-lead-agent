@@ -21,7 +21,13 @@ An evidence-first business-loan lead discovery MVP. It searches public web sourc
 1. Open **Settings → Secrets and variables → Actions**.
 2. Add/confirm repository secrets named `TAVILY_API_KEY` and `NVIDIA_API_KEY`. Never put keys in source code.
 3. Open **Actions → Daily Business Loan Lead Search → Run workflow** for a manual test.
-4. The workflow runs daily. Download CSV/JSON reports from the workflow run's artifacts.
+4. The workflow runs daily. Download CSV/JSON reports from the workflow run's artifacts. Failed inference runs still upload diagnostic reports.
+
+## NVIDIA API troubleshooting
+- The agent stops after the first HTTP 410 response instead of repeatedly sending requests that cannot succeed.
+- A run with candidate URLs but zero successful NVIDIA extraction calls now exits non-zero, so GitHub Actions correctly marks it failed rather than green.
+- HTTP 410 from `integrate.api.nvidia.com/v1/chat/completions` has recently been reported by NVIDIA Build users when hosted inference access / **Public API Endpoints** is not provisioned. Check the NVIDIA Build account and API-key permissions. If the scope is available, create a fresh key with that scope and replace the `NVIDIA_API_KEY` repository secret; if it is not available or the error continues, contact NVIDIA Build support. Never paste the key into an issue or chat.
+- The default model is `meta/llama-3.3-70b-instruct`. Override it with the `NVIDIA_MODEL` environment variable only after confirming the model is available to your account.
 
 ## Local setup
 Python 3.11+:
