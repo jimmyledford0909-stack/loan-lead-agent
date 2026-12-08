@@ -23,8 +23,11 @@ STATE_GROUPS=[
 def get_queries():
     offset=(datetime.now(timezone.utc).timetuple().tm_yday-1)%10
     groups=STATE_GROUPS[offset:]+STATE_GROUPS[:offset]
-    return ['("business loan" OR "business financing" OR "working capital") AND (seeking OR need OR looking) AND ('+
-      " OR ".join('"'+s+'"' for s in group)+")" for group in groups[:max(1,min(MAX_QUERIES,10))]]
+    phrases=['"I need a business loan"','"my business needs funding"','"looking for a business loan"',
+      '"seeking working capital"','"need financing for my business"','"our company needs funding"']
+    return ['('+" OR ".join(phrases)+') AND ('+
+      " OR ".join('"'+state+'"' for state in group)+') -lender -broker -directory -"loan options" -"complete guide"'
+      for group in groups[:max(1,min(MAX_QUERIES,10))]]
 
 def tavily(query):
     if not TAVILY_KEY: raise RuntimeError("Missing TAVILY_API_KEY secret")
@@ -60,8 +63,8 @@ def rule_based_extract(src):
         "personal_loan_or_irrelevant":True,"recommended_next_step":"Disqualified automatically"}
 
     intent_patterns=[
-      r"\\b(?:i|we)\\s+(?:am|are)\\s+(?:actively\\s+)?(?:seeking|looking for|in need of|trying to find)\\s+(?:a\\s+)?(?:business\\s+)?(?:loan|financing|funding|working capital)\\b",
-      r"\\b(?:my|our)\\s+(?:business|company|shop|restaurant|trucking company|construction company)\\b.{0,180}\\b(?:need|needs|seeking|looking for|requesting)\\b.{0,100}\\b(?:business\\s+)?(?:loan|financing|funding|working capital)\\b",
+      r"\\b(?:i|we)\\s+(?:am|are)\\s+(?:actively\\s+)?(?:seeking|looking for|in need of|trying to find|need)\\s+(?:a\\s+)?(?:business\\s+)?(?:loan|financing|funding|working capital)\\b",
+      r"\\b(?:my|our)\\s+(?:business|company|shop|restaurant|trucking company|construction company)\\b.{0,180}\\b(?:need|needs|seeking|looking for|requesting|want)\\b.{0,100}\\b(?:business\\s+)?(?:loan|financing|funding|working capital)\\b",
       r"\\b(?:need|seeking|looking for|requesting)\\b.{0,100}\\b(?:business\\s+)?(?:loan|financing|funding|working capital)\\b.{0,180}\\b(?:my|our)\\s+(?:business|company)\\b"
     ]
     match=None
