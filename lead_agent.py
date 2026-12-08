@@ -61,9 +61,9 @@ def rule_based_extract(src):
     start=max(0,text_blob.rfind(".",0,match.start())+1)
     end=text_blob.find(".",match.end())
     if end<0: end=min(len(text_blob),match.end()+180)
-    quote=re.sub(r"\\s+"," ",text_blob[start:end]).strip()[:350]
+    quote=re.sub(r"\s+"," ",text_blob[start:end]).strip()[:350]
     # Never guess a company name; only extract one when a legal suffix is explicit.
-    company=re.search(r"\\b([A-Z][A-Za-z0-9&'., -]{1,70}\\s(?:LLC|Inc\\.?|Corp\\.?|Ltd\\.?|Company))\\b",text_blob)
+    company=re.search(r"\b([A-Z][A-Za-z0-9&'., -]{1,70}\s(?:LLC|Inc\\.?|Corp\\.?|Ltd\\.?|Company))\b",text_blob)
     return {"business_name":company.group(1).strip() if company else "",
       "is_business":True,"direct_loan_request":True,"intent_level":"explicit",
       "loan_purpose":"","loan_amount":"","public_email":"","public_phone":"",
@@ -92,7 +92,8 @@ def nvidia_extract(src):
       {"role":"system","content":"Conservative evidence extractor. Return valid JSON only."},
       {"role":"user","content":json.dumps(task)}]},timeout=90)
     if r.status_code == 410:
-      raise NVIDIAEndpointUnavailable("NVIDIA returned HTTP 410 Gone from the hosted inference endpoint. The configured model may be retired or unavailable on the hosted endpoint. Check the model status in NVIDIA Build and select a currently available hosted chat model; do not rotate keys blindly.")
+      detail=re.sub(r"nvapi-[A-Za-z0-9_-]+","[REDACTED]",(r.text or "")[:1200])
+      raise NVIDIAEndpointUnavailable("NVIDIA returned HTTP 410 Gone. Response detail: "+(detail or "No response body supplied."))
     r.raise_for_status()
     raw=r.json()["choices"][0]["message"]["content"].strip()
     try: return json.loads(raw)
