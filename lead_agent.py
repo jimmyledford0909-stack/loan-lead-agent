@@ -8,7 +8,7 @@ load_dotenv()
 TAVILY_KEY=os.getenv("TAVILY_API_KEY")
 NVIDIA_KEY=os.getenv("NVIDIA_API_KEY")
 NVIDIA_URL=os.getenv("NVIDIA_API_URL","https://integrate.api.nvidia.com/v1/chat/completions")
-MODEL=os.getenv("NVIDIA_MODEL","meta/llama-3.3-70b-instruct")
+MODEL=os.getenv("NVIDIA_MODEL","openai/gpt-oss-20b")
 MAX_RESULTS=int(os.getenv("MAX_RESULTS_PER_QUERY","8"))
 MAX_QUERIES=int(os.getenv("MAX_QUERIES","10"))
 DAYS_BACK=int(os.getenv("DAYS_BACK","45"))
@@ -58,7 +58,7 @@ def nvidia_extract(src):
       {"role":"system","content":"Conservative evidence extractor. Return valid JSON only."},
       {"role":"user","content":json.dumps(task)}]},timeout=90)
     if r.status_code == 410:
-      raise NVIDIAEndpointUnavailable("NVIDIA returned HTTP 410 Gone from the hosted inference endpoint. This commonly indicates that Public API Endpoints access is not provisioned for the NVIDIA Build account/key. Check NVIDIA Build account access or contact NVIDIA support; do not rotate keys blindly.")
+      raise NVIDIAEndpointUnavailable("NVIDIA returned HTTP 410 Gone from the hosted inference endpoint. The configured model may be retired or unavailable on the hosted endpoint. Check the model status in NVIDIA Build and select a currently available hosted chat model; do not rotate keys blindly.")
     r.raise_for_status()
     raw=r.json()["choices"][0]["message"]["content"].strip()
     try: return json.loads(raw)
