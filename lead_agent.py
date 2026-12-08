@@ -37,6 +37,40 @@ class NVIDIAEndpointUnavailable(RuntimeError):
     """Raised when NVIDIA hosted inference is unavailable for this API key/account."""
 
 
+def rule_based_extract(src):
+    """Conservative local fallback when hosted NVIDIA inference is unavailable."""
+    title=str(src.get("title") or "")
+    content=str(src.get("content") or "")
+    text_blob=title+"\n"+content
+    patterns=[
+      r"\b(?:seeking|looking for|need|needs|requesting|applying for)\s+(?:a\s+|an\s+)?(?:small\s+)?business\s+(?:loan|loans|financing|funding)\b",
+      r"\b(?:seeking|looking for|need|needs|requesting)\s+(?:a\s+|an\s+)?(?:working capital|business capital)\b",
+      r"\b(?:business loan|business financing|working capital)\s+(?:is\s+)?(?:needed|sought|requested)\b"
+    ]
+    match=None
+    for pattern in patterns:
+      match=re.search(pattern,text_blob,re.I)
+      if match: break
+    if not match:
+      return {"business_name":"","is_business":False,"direct_loan_request":False,
+        "intent_level":"indirect_or_unclear","loan_purpose":"","loan_amount":"",
+        "public_email":"","public_phone":"","evidence_quote":"",
+        "evidence_summary":"No explicit business-loan request found by conservative fallback.",
+        "evidence_date":src.get("published_date",""),"ongoing_interest_verified":False,
+        "personal_loan_or_irrelevant":False,"recommended_next_step":"Manual review"}
+    start=max(0,text_blob.rfind(".",0,match.start())+1)
+    end=text_blob.find(".",match.end())
+    if end<0: end=min(len(text_blob),match.end()+180)
+    quote=re.sub(r"\\s+"," ",text_blob[start:end]).strip()[:350]
+    # Never guess a company name; only extract one when a legal suffix is explicit.
+    company=re.search(r"\\b([A-Z][A-Za-z0-9&'., -]{1,70}\\s(?:LLC|Inc\\.?|Corp\\.?|Ltd\\.?|Company))\\b",text_blob)
+    return {"business_name":company.group(1).strip() if company else "",
+      "is_business":True,"direct_loan_request":True,"intent_level":"explicit",
+      "loan_purpose":"","loan_amount":"","public_email":"","public_phone":"",
+      "evidence_quote":quote,"evidence_summary":"Explicit financing language detected by local rules; verify the original source and business identity.",
+      "evidence_date":src.get("published_date",""),"ongoing_interest_verified":False,
+      "personal_loan_or_irrelevant":False,"recommended_next_step":"Human verification required"}
+
 def nvidia_extract(src):
     if not NVIDIA_KEY: raise RuntimeError("Missing NVIDIA_API_KEY secret")
     task={"instruction":"Extract evidence for a business loan prospect. Return JSON only.",
@@ -70,7 +104,7 @@ def nvidia_extract(src):
 def classify(x,src):
     quote=str(x.get("evidence_quote") or "").strip()
     if x.get("personal_loan_or_irrelevant") or not x.get("is_business"): return "DISQUALIFIED",0
-    if not x.get("business_name") or not quote: return "DISQUALIFIED",0
+    if not quote: return "DISQUALIFIED",0
     low=quote.lower()
     if any(t in low for t in ["personal loan","payday loan","student loan","mortgage","auto loan"]):
       return "DISQUALIFIED",0
@@ -92,7 +126,7 @@ def main():
     Path("reports").mkdir(exist_ok=True)
     generated=datetime.now(timezone.utc).isoformat()
     seen=set(); leads=[]; errors=[]; queries=get_queries()
-    extraction_attempts=0; extraction_successes=0; nvidia_unavailable=False
+    extraction_attempts=0; extraction_successes=0; nvidia_unavailable=False; local_fallback=False
     for qi,q in enumerate(queries,1):
       print("Searching group "+str(qi)+"/"+str(len(queries)))
       try: results=tavily(q)
