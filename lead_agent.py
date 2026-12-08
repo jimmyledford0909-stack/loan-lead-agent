@@ -174,6 +174,9 @@ def main():
     with open("reports/leads-"+stamp+".csv","w",newline="",encoding="utf-8-sig") as f:
       w=csv.DictWriter(f,fieldnames=cols); w.writeheader(); w.writerows(leads)
     print("Run summary: "+str(len(leads))+" qualified records; "+str(extraction_successes)+"/"+str(extraction_attempts)+" extraction calls succeeded; "+str(len(errors))+" errors. No prospects contacted.")
+    for lead in leads:
+      print("CANDIDATE | "+(lead.get("business_name") or "BUSINESS IDENTITY NOT IDENTIFIED")+" | "+lead["category"]+" | score="+str(lead["score"])+" | "+lead.get("source_title","")+" | "+lead["source_url"])
+      print("EVIDENCE | "+(lead.get("evidence_quote") or "")[:300])
     if extraction_attempts > 0 and extraction_successes == 0:
       raise RuntimeError("Lead discovery did not complete: no extraction method succeeded. Reports were saved for diagnosis.")
 
