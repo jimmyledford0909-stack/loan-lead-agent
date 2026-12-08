@@ -38,36 +38,48 @@ class NVIDIAEndpointUnavailable(RuntimeError):
 
 
 def rule_based_extract(src):
-    """Conservative local fallback when hosted NVIDIA inference is unavailable."""
+    """High-precision fallback: accept only apparent first-person borrower requests."""
     title=str(src.get("title") or "")
     content=str(src.get("content") or "")
+    url=str(src.get("url") or "")
     text_blob=title+"\n"+content
-    patterns=[
-      r"\b(?:seeking|looking for|need|needs|requesting|applying for)\s+(?:a\s+|an\s+)?(?:small\s+)?business\s+(?:loan|loans|financing|funding)\b",
-      r"\b(?:seeking|looking for|need|needs|requesting)\s+(?:a\s+|an\s+)?(?:working capital|business capital)\b",
-      r"\b(?:business loan|business financing|working capital)\s+(?:is\s+)?(?:needed|sought|requested)\b"
+    low=text_blob.lower()
+    host=(re.sub(r"^www\\.","",re.sub(r"^https?://","",url)).split("/")[0]).lower()
+
+    # Exclude lender lead-gen pages, directories, comparison pages and educational articles.
+    blocked_domains=("unitedcapitalsource.com","businessfundingdirectory.com","sofi.com",
+      "nerdwallet.com","forbes.com","bankrate.com","lendingtree.com","fundera.com",
+      "nav.com","sba.gov","investopedia.com","credible.com")
+    blocked_terms=("complete guide","best business loans","business loan options",
+      "loan programs","financing options","compare lenders","apply now",
+      "our loan products","we offer business loans","loan near me")
+    if any(host==d or host.endswith("."+d) for d in blocked_domains) or any(t in low for t in blocked_terms):
+      return {"business_name":"","is_business":False,"direct_loan_request":False,
+        "intent_level":"irrelevant","evidence_quote":"","evidence_summary":"Excluded lender, directory, or informational content.",
+        "evidence_date":src.get("published_date",""),"ongoing_interest_verified":False,
+        "personal_loan_or_irrelevant":True,"recommended_next_step":"Disqualified automatically"}
+
+    intent_patterns=[
+      r"\\b(?:i|we)\\s+(?:am|are)\\s+(?:actively\\s+)?(?:seeking|looking for|in need of|trying to find)\\s+(?:a\\s+)?(?:business\\s+)?(?:loan|financing|funding|working capital)\\b",
+      r"\\b(?:my|our)\\s+(?:business|company|shop|restaurant|trucking company|construction company)\\b.{0,180}\\b(?:need|needs|seeking|looking for|requesting)\\b.{0,100}\\b(?:business\\s+)?(?:loan|financing|funding|working capital)\\b",
+      r"\\b(?:need|seeking|looking for|requesting)\\b.{0,100}\\b(?:business\\s+)?(?:loan|financing|funding|working capital)\\b.{0,180}\\b(?:my|our)\\s+(?:business|company)\\b"
     ]
     match=None
-    for pattern in patterns:
-      match=re.search(pattern,text_blob,re.I)
+    for pattern in intent_patterns:
+      match=re.search(pattern,text_blob,re.I|re.S)
       if match: break
     if not match:
       return {"business_name":"","is_business":False,"direct_loan_request":False,
-        "intent_level":"indirect_or_unclear","loan_purpose":"","loan_amount":"",
-        "public_email":"","public_phone":"","evidence_quote":"",
-        "evidence_summary":"No explicit business-loan request found by conservative fallback.",
+        "intent_level":"indirect_or_unclear","evidence_quote":"",
+        "evidence_summary":"No clear first-person borrower request found.",
         "evidence_date":src.get("published_date",""),"ongoing_interest_verified":False,
-        "personal_loan_or_irrelevant":False,"recommended_next_step":"Manual review"}
-    start=max(0,text_blob.rfind(".",0,match.start())+1)
-    end=text_blob.find(".",match.end())
-    if end<0: end=min(len(text_blob),match.end()+180)
-    quote=re.sub(r"\s+"," ",text_blob[start:end]).strip()[:350]
-    # Never guess a company name; only extract one when a legal suffix is explicit.
-    company=re.search(r"\b([A-Z][A-Za-z0-9&'., -]{1,70}\s(?:LLC|Inc\\.?|Corp\\.?|Ltd\\.?|Company))\b",text_blob)
+        "personal_loan_or_irrelevant":False,"recommended_next_step":"Manual review only"}
+    quote=re.sub(r"\\s+"," ",text_blob[max(0,match.start()-100):min(len(text_blob),match.end()+180)]).strip()[:350]
+    company=re.search(r"\\b([A-Z][A-Za-z0-9&'., -]{1,70}\\s(?:LLC|Inc\\.?|Corp\\.?|Ltd\\.?|Company))\\b",text_blob)
     return {"business_name":company.group(1).strip() if company else "",
       "is_business":True,"direct_loan_request":True,"intent_level":"explicit",
       "loan_purpose":"","loan_amount":"","public_email":"","public_phone":"",
-      "evidence_quote":quote,"evidence_summary":"Explicit financing language detected by local rules; verify the original source and business identity.",
+      "evidence_quote":quote,"evidence_summary":"First-person borrower intent detected; identity and recency still require verification.",
       "evidence_date":src.get("published_date",""),"ongoing_interest_verified":False,
       "personal_loan_or_irrelevant":False,"recommended_next_step":"Human verification required"}
 
@@ -110,15 +122,19 @@ def classify(x,src):
     if any(t in low for t in ["personal loan","payday loan","student loan","mortgage","auto loan"]):
       return "DISQUALIFIED",0
     explicit=bool(x.get("direct_loan_request")) and x.get("intent_level")=="explicit"
+    identity=bool(str(x.get("business_name") or "").strip())
     purpose=bool(x.get("loan_purpose"))
     dated=bool(x.get("evidence_date") or src.get("published_date"))
-    if explicit:
-      score=35+(20 if dated else 0)+(15 if purpose else 0)+10
-      score+=10 if x.get("public_email") or x.get("public_phone") else 0
-      score+=10 if x.get("ongoing_interest_verified") else 0
-      if dated and x.get("ongoing_interest_verified"): return "HOT",min(score,100)
-      return "WARM",min(score,85)
-    if x.get("intent_level")=="strong_but_incomplete": return "WARM",45+(10 if purpose else 0)
+    contact=bool(x.get("public_email") or x.get("public_phone"))
+    ongoing=bool(x.get("ongoing_interest_verified"))
+    # No named/verified business means a research candidate, never a sales-ready lead.
+    if explicit and not identity: return "COLD/POTENTIAL",25
+    if explicit and identity:
+      score=45+(15 if dated else 0)+(10 if purpose else 0)+(10 if contact else 0)+(20 if ongoing else 0)
+      if ongoing and dated and contact: return "HOT",min(score,100)
+      return "WARM",min(score,79)
+    if x.get("intent_level")=="strong_but_incomplete" and identity:
+      return "COLD/POTENTIAL",35+(5 if dated else 0)
     if x.get("intent_level")=="indirect_or_unclear": return "COLD/POTENTIAL",25
     return "DISQUALIFIED",0
 
@@ -173,7 +189,7 @@ def main():
       "source_title","source_url","published_date","discovered_at_utc","evidence_quote","evidence_summary","next_step","status"]
     with open("reports/leads-"+stamp+".csv","w",newline="",encoding="utf-8-sig") as f:
       w=csv.DictWriter(f,fieldnames=cols); w.writeheader(); w.writerows(leads)
-    print("Run summary: "+str(len(leads))+" qualified records; "+str(extraction_successes)+"/"+str(extraction_attempts)+" extraction calls succeeded; "+str(len(errors))+" errors. No prospects contacted.")
+    print("Run summary: "+str(len(leads))+" review candidates; "+str(extraction_successes)+"/"+str(extraction_attempts)+" extraction attempts completed; "+str(len(errors))+" errors. No prospects contacted.")
     for lead in leads:
       print("CANDIDATE | "+(lead.get("business_name") or "BUSINESS IDENTITY NOT IDENTIFIED")+" | "+lead["category"]+" | score="+str(lead["score"])+" | "+lead.get("source_title","")+" | "+lead["source_url"])
       print("EVIDENCE | "+(lead.get("evidence_quote") or "")[:300])
