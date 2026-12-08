@@ -139,7 +139,17 @@ def main():
         seen.add(url)
         try:
           extraction_attempts += 1
-          x=nvidia_extract(src); extraction_successes += 1
+          if local_fallback:
+            x=rule_based_extract(src)
+          else:
+            try:
+              x=nvidia_extract(src)
+            except NVIDIAEndpointUnavailable as e:
+              errors.append("NVIDIA hosted inference unavailable; switching to conservative local extraction: "+str(e))
+              print("NVIDIA hosted endpoint returned 410; switching to conservative local extraction.")
+              local_fallback=True
+              x=rule_based_extract(src)
+          extraction_successes += 1
           category,score=classify(x,src)
           if category=="DISQUALIFIED" or score<MIN_SCORE: continue
           leads.append({"business_name":x.get("business_name",""),"category":category,"score":score,
@@ -152,14 +162,8 @@ def main():
             "next_step":x.get("recommended_next_step","Review original source manually"),
             "status":"Needs human verification"})
           time.sleep(0.1)
-        except NVIDIAEndpointUnavailable as e:
-          errors.append("NVIDIA endpoint unavailable: "+str(e))
-          print("STOPPING: NVIDIA hosted inference is unavailable; not retrying every search result.")
-          nvidia_unavailable=True
-          break
         except Exception as e:
           errors.append("Extraction error for "+url+": "+str(e))
-      if nvidia_unavailable: break
     priority={"HOT":0,"WARM":1,"COLD/POTENTIAL":2}
     leads.sort(key=lambda x:(priority.get(x["category"],9),-x["score"]))
     stamp=datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -170,7 +174,7 @@ def main():
     with open("reports/leads-"+stamp+".csv","w",newline="",encoding="utf-8-sig") as f:
       w=csv.DictWriter(f,fieldnames=cols); w.writeheader(); w.writerows(leads)
     print("Run summary: "+str(len(leads))+" qualified records; "+str(extraction_successes)+"/"+str(extraction_attempts)+" extraction calls succeeded; "+str(len(errors))+" errors. No prospects contacted.")
-    if nvidia_unavailable or (extraction_attempts > 0 and extraction_successes == 0):
-      raise RuntimeError("Lead discovery did not complete: NVIDIA extraction was unavailable. Reports were saved for diagnosis; GitHub Actions will correctly mark this run as failed.")
+    if extraction_attempts > 0 and extraction_successes == 0:
+      raise RuntimeError("Lead discovery did not complete: no extraction method succeeded. Reports were saved for diagnosis.")
 
 if __name__=="__main__": main()
